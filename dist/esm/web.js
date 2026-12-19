@@ -167,6 +167,10 @@ export class VideoRecorderWeb extends WebPlugin {
         // No metering on the web mock: a silent level and a generic input name.
         return Promise.resolve({ level: 0, input: 'Microphone' });
     }
+    getSupportedQualities() {
+        // VideoRecorderQuality MAX_720P and MAX_1080P: the web mock cannot detect anything
+        return Promise.resolve({ qualities: [1, 2], max: 2 });
+    }
     getDuration() {
         return Promise.resolve({ value: 0 });
     }

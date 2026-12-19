@@ -1,9 +1,16 @@
 package com.capacitorcommunity.videorecorder;
 
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.params.StreamConfigurationMap;
+import android.media.CamcorderProfile;
+import android.media.MediaRecorder;
 import android.net.Uri;
 import android.util.DisplayMetrics;
+import android.util.Size;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.widget.FrameLayout;
@@ -185,6 +192,51 @@ public class VideoRecorderPlugin extends Plugin {
         result.put("level", (double) level);
         result.put("input", input);
         call.resolve(result);
+    }
+
+    /**
+     * The qualities the camera can really record, as { qualities: number[], max: number }; never rejects.
+     * Works before initialize() and without the camera permission (characteristics only). See
+     * docs/SUPPORTED_QUALITIES.md.
+     */
+    @PluginMethod()
+    public void getSupportedQualities(PluginCall call) {
+        int[] qualities;
+        try {
+            // 'back' or VideoRecorderCamera.BACK (1); anything else (also missing) = front
+            boolean back = "back".equals(call.getString("camera")) || Integer.valueOf(1).equals(call.getInt("camera"));
+            qualities = detectQualities(back);
+        } catch (Exception e) {
+            qualities = VideoQualities.supported(false, false, false);
+        }
+        JSArray list = new JSArray();
+        for (int quality : qualities) list.put(quality);
+        JSObject result = new JSObject();
+        result.put("qualities", list);
+        result.put("max", qualities[qualities.length - 1]);
+        call.resolve(result);
+    }
+
+    /** Looks at the first camera facing that way, which is the one Camera2.openCamera() picks. */
+    private int[] detectQualities(boolean back) throws Exception {
+        CameraManager manager = (CameraManager) getContext().getSystemService(Context.CAMERA_SERVICE);
+        int facing = back ? CameraCharacteristics.LENS_FACING_BACK : CameraCharacteristics.LENS_FACING_FRONT;
+        for (String id : manager.getCameraIdList()) {
+            CameraCharacteristics characteristics = manager.getCameraCharacteristics(id);
+            Integer lens = characteristics.get(CameraCharacteristics.LENS_FACING);
+            if (lens == null || lens != facing) continue;
+            StreamConfigurationMap map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+            Size[] outputs = map == null ? null : map.getOutputSizes(MediaRecorder.class);
+            if (outputs == null) break;
+            int[][] sizes = new int[outputs.length][];
+            for (int i = 0; i < outputs.length; i++) sizes[i] = new int[] {outputs[i].getWidth(), outputs[i].getHeight()};
+            // 4K also needs the encoder profile for this camera: a stream size alone does not promise it can be recorded
+            return VideoQualities.supported(
+                    VideoQualities.hasShortSide(sizes, 720),
+                    VideoQualities.hasShortSide(sizes, 1080),
+                    VideoQualities.hasShortSide(sizes, 2160) && CamcorderProfile.hasProfile(Integer.parseInt(id), CamcorderProfile.QUALITY_2160P));
+        }
+        return VideoQualities.supported(false, false, false);
     }
 
     @PluginMethod()

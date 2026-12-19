@@ -47,6 +47,17 @@ export interface VideoRecorderPlugin {
         value: number;
     }>;
     /**
+     * The qualities a camera can really record (`MAX_720P`, `MAX_1080P`, `MAX_2160P`), ascending, and the highest
+     * of them. `camera` defaults to the front camera. Callable before `initialize()`, without camera permission.
+     * Never rejects: when nothing can be detected (and on web) it answers 720p and 1080p.
+     */
+    getSupportedQualities(options?: {
+        camera?: 'front' | 'back' | number;
+    }): Promise<{
+        qualities: VideoRecorderQuality[];
+        max: VideoRecorderQuality;
+    }>;
+    /**
      * Current microphone level and input route. Works as soon as `initialize()` resolved (camera preview up,
      * not recording) and during a recording. Poll it, about 10 times a second is plenty; each call is cheap.
      *

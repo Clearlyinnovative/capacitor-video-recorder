@@ -48,6 +48,10 @@ export declare class VideoRecorderWeb extends WebPlugin implements VideoRecorder
         level: number;
         input: string;
     }>;
+    getSupportedQualities(): Promise<{
+        qualities: number[];
+        max: number;
+    }>;
     getDuration(): Promise<{
         value: number;
     }>;

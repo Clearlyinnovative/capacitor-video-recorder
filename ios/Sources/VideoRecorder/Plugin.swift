@@ -126,6 +126,20 @@ enum CaptureError: Error {
 /**
 	* Create capture input
 	*/
+extension VideoPreset {
+    var sessionPreset: AVCaptureSession.Preset {
+        switch self {
+        case .uhd4K: return .hd4K3840x2160
+        case .hd1080: return .hd1920x1080
+        case .hd720: return .hd1280x720
+        case .high: return .high
+        case .low: return .low
+        case .cif: return .cif352x288
+        case .vga: return .vga640x480
+        }
+    }
+}
+
 public func createCaptureDeviceInput(currentCamera: Int, frontCamera: AVCaptureDevice?, backCamera: AVCaptureDevice?) throws -> AVCaptureDeviceInput {
 	var captureDevice: AVCaptureDevice
 	if (currentCamera == 0) {
@@ -184,6 +198,7 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
         CAPPluginMethod(name: "getRecordingState", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getDuration", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getAudioLevel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getSupportedQualities", returnType: CAPPluginReturnPromise),
     ]
 
     var capWebView: WKWebView!
@@ -373,6 +388,33 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
         self.audioRecorder = nil
     }
 
+    /// Sets the first preset of the requested quality's fallback chain that the session (with its inputs) accepts.
+    /// If none is accepted the session keeps its current preset.
+    private func applySessionPreset() {
+        guard let session = self.captureSession else { return }
+        for preset in VideoQualitySupport.presetChain(for: self.quality) where session.canSetSessionPreset(preset.sessionPreset) {
+            session.sessionPreset = preset.sessionPreset
+            return
+        }
+    }
+
+    /**
+     * The qualities the camera can really record, as { qualities: number[], max: number }; never rejects.
+     * Asks the capture device only: no session, no permission prompt. See docs/SUPPORTED_QUALITIES.md.
+     */
+    @objc func getSupportedQualities(_ call: CAPPluginCall) {
+        // 'back' or VideoRecorderCamera.BACK (1); anything else (also missing) = front
+        let back = call.getString("camera") == "back" || call.getInt("camera") == 1
+        let position: AVCaptureDevice.Position = back ? .back : .front
+        let device = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInWideAngleCamera], mediaType: .video, position: position).devices.first
+        let qualities = VideoQualitySupport.qualities(
+            has720: device?.supportsSessionPreset(.hd1280x720) ?? false,
+            has1080: device?.supportsSessionPreset(.hd1920x1080) ?? false,
+            has2160: device?.supportsSessionPreset(.hd4K3840x2160) ?? false)
+        call.resolve(["qualities": qualities, "max": qualities.last ?? 2])
+    }
+
     /**
      * Microphone level 0..1 and the input route name; never rejects.
      * Works from initialize() on, before and during recording (also while paused), because it reads the
@@ -475,30 +517,8 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
                         self.videoOutput?.movieFragmentInterval = CMTime.invalid
                         self.captureSession!.addOutput(self.videoOutput!)
 
-                        // Set Video quality
-                        switch(self.quality){
-                        case 1:
-                            self.captureSession?.sessionPreset = AVCaptureSession.Preset.hd1280x720
-                            break;
-                        case 2:
-                            self.captureSession?.sessionPreset = AVCaptureSession.Preset.hd1920x1080
-                            break;
-                        case 3:
-                            self.captureSession?.sessionPreset = AVCaptureSession.Preset.hd4K3840x2160
-                            break;
-                        case 4:
-                            self.captureSession?.sessionPreset = AVCaptureSession.Preset.high
-                            break;
-                        case 5:
-                            self.captureSession?.sessionPreset = AVCaptureSession.Preset.low
-                            break;
-                        case 6:
-                            self.captureSession?.sessionPreset = AVCaptureSession.Preset.cif352x288
-                            break;
-                        default:
-                            self.captureSession?.sessionPreset = AVCaptureSession.Preset.vga640x480
-                            break;
-                        }
+                        // Set Video quality (never a preset the camera cannot take: that raises an uncatchable exception)
+                        self.applySessionPreset()
 
                         let connection: AVCaptureConnection? = self.videoOutput?.connection(with: .video)
                         self.videoOutput?.setOutputSettings([AVVideoCodecKey : AVVideoCodecType.h264], for: connection!)
@@ -637,8 +657,11 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
                 let currentInput = self.cameraInput
                 self.captureSession?.beginConfiguration()
                 self.captureSession?.removeInput(currentInput!)
+                // The other camera may not take the current preset (4K): adding it would then raise. Widen first.
+                self.captureSession?.sessionPreset = .high
                 self.captureSession!.addInput(input!)
                 self.cameraInput = input
+                self.applySessionPreset()
                 self.captureSession?.commitConfiguration()
 
                 // Update camera view to apply correct mirroring for the new camera

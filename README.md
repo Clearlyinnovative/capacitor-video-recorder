@@ -173,6 +173,7 @@ The demo app can be found in the Example folder of this repo
 * [`resumeRecording()`](#resumerecording)
 * [`getRecordingState()`](#getrecordingstate)
 * [`getDuration()`](#getduration)
+* [`getSupportedQualities(...)`](#getsupportedqualities)
 * [`getAudioLevel()`](#getaudiolevel)
 * [`addListener('onVolumeInput', ...)`](#addlisteneronvolumeinput-)
 * [Interfaces](#interfaces)
@@ -390,6 +391,25 @@ getDuration() => Promise<{ value: number; }>
 ```
 
 **Returns:** <code>Promise&lt;{ value: number; }&gt;</code>
+
+--------------------
+
+
+### getSupportedQualities(...)
+
+```typescript
+getSupportedQualities(options?: { camera?: number | "front" | "back" | undefined; } | undefined) => Promise<{ qualities: VideoRecorderQuality[]; max: VideoRecorderQuality; }>
+```
+
+The qualities a camera can really record (`MAX_720P`, `MAX_1080P`, `MAX_2160P`), ascending, and the highest
+of them. `camera` defaults to the front camera. Callable before `initialize()`, without camera permission.
+Never rejects: when nothing can be detected (and on web) it answers 720p and 1080p.
+
+| Param         | Type                                                   |
+| ------------- | ------------------------------------------------------ |
+| **`options`** | <code>{ camera?: number \| 'front' \| 'back'; }</code> |
+
+**Returns:** <code>Promise&lt;{ qualities: VideoRecorderQuality[]; max: <a href="#videorecorderquality">VideoRecorderQuality</a>; }&gt;</code>
 
 --------------------
 
