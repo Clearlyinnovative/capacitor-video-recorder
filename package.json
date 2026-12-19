@@ -1,6 +1,6 @@
 {
   "name": "@capacitor-community/video-recorder",
-  "version": "7.5.0",
+  "version": "7.5.1-ci.1",
   "private": false,
   "description": "capacitor plugin to record video",
   "main": "dist/plugin.cjs.js",
@@ -20,7 +20,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/capacitor-community/video-recorder.git"
+    "url": "git+https://github.com/Clearlyinnovative/capacitor-video-recorder.git"
   },
   "bugs": {
     "url": "https://github.com/capacitor-community/video-recorder/issues"

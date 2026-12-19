@@ -5,6 +5,29 @@
 <p align="center" style="font-size:50px;color:red"><strong>CAPACITOR 7</strong></p><br>
 <br>
 
+## Fork notes
+
+This is a maintained fork of [`capacitor-community/video-recorder`](https://github.com/capacitor-community/video-recorder) 7.5.0 (npm name and API unchanged), kept so apps can use it with **Capacitor 7, 8 and 9** while upstream has no release for 8/9 ([upstream issue #40](https://github.com/capacitor-community/video-recorder/issues/40)).
+
+Changes vs upstream 7.5.0:
+
+- iOS: `Package.swift` accepts `capacitor-swift-pm` 7.0.0..<10.0.0.
+- iOS: `destroy()` no longer crashes in scene-based apps (no app delegate window).
+- Android: removed `savedLastCall` references (gone in newer Capacitor).
+- Android: no hard-pinned AGP classpath inside an app; `proguard-android-optimize.txt`.
+- `dist/` is committed so the package installs straight from git (no build step).
+
+Install:
+
+```bash
+npm install github:Clearlyinnovative/capacitor-video-recorder#capacitor-8-9
+npx cap sync
+```
+
+**Android app requirement:** the camera dependency (`com.github.triniwiz:fancycamera`) is only published on JitPack, so the app's root `android/build.gradle` must have `maven { url 'https://jitpack.io' }` in `allprojects { repositories { ... } }` (or in `dependencyResolutionManagement` repositories if you use that).
+
+After changing `src/`, rebuild `dist/` with `npx tsc && npx rollup -c rollup.config.mjs` and commit it.
+
 capacitor plugin to record video
 
 ## Install
