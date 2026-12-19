@@ -11,7 +11,11 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        classpath 'com.android.tools.build:gradle:8.7.2'
+        // Only needed when this module is built standalone. Inside an app the root project already
+        // provides AGP (8.x on Capacitor 8, 9.x on Capacitor 9); pinning one here would conflict.
+        if (project == rootProject) {
+            classpath 'com.android.tools.build:gradle:8.13.0'
+        }
     }
 }
 
@@ -30,7 +34,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
     lintOptions {
@@ -45,6 +49,7 @@ android {
 repositories {
     google()
     mavenCentral()
+    // com.github.triniwiz:fancycamera is only published on JitPack
     maven { url 'https://jitpack.io' }
 }
 
