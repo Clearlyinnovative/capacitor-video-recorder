@@ -388,8 +388,10 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
 	*/
     @objc func destroy(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            let appDelegate = UIApplication.shared.delegate
-            appDelegate?.window?!.backgroundColor = UIColor.black
+            // Scene-based apps (Capacitor 8+ template) have no app delegate window; use the scene like initialize()
+            if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+                windowScene.windows.first?.backgroundColor = UIColor.black
+            }
 
             self.capWebView?.isOpaque = true
             self.capWebView?.backgroundColor = UIColor.white
