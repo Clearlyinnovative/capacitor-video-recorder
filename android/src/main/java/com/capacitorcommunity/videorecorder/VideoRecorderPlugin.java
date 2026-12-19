@@ -215,6 +215,12 @@ public class VideoRecorderPlugin extends Plugin {
             }
         }
 
+        // Honour the requested quality; without this FancyCamera stays at its low default (480p)
+        Integer requestedQuality = call.getInt("quality");
+        if (requestedQuality != null) {
+            fancyCamera.setQuality(requestedQuality);
+        }
+
         fancyCamera.setCameraPosition(1);
         currentCameraPositionInt = 1; // Set our tracked position to front camera
         if (fancyCamera.hasPermission()) {
