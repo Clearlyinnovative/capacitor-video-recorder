@@ -19,3 +19,5 @@ selection or the CamcorderProfile camera id.
   fixed 30..30 range (or the closest fixed range) on the preview/record requests; recording uses `TEMPLATE_RECORD`.
 - Start: `MediaRecorder.start()` runs in the session's `onConfigured` on the camera thread, before the
   repeating request begins (was posted to the main looper after the repeating request had started).
+
+- Default video bitrate scales with recording size (3/8/12/20/40 Mbps); the plugin no longer forces 3 Mbps. An explicit videoBitrate is used as given.

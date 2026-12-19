@@ -662,11 +662,14 @@ class Camera2 extends CameraBase {
 
             boolean isHEVCSupported = !disableHEVC && android.os.Build.VERSION.SDK_INT >= 24;
 
-            // Use half bit rate for HEVC
-            int videoBitRate = isHEVCSupported ? profile.videoBitRate / 2 : profile.videoBitRate;
-            int maxVideoBitrate = profile.videoBitRate;
+            // PATCH: default video bitrate scales with the recording size (the 3 Mbps plugin default made
+            // 1080p look soft). An explicit videoBitrate from the caller is used as given.
+            int videoBitRate;
             if (this.maxVideoBitrate > -1) {
-                maxVideoBitrate = this.maxVideoBitrate;
+                videoBitRate = this.maxVideoBitrate;
+            } else {
+                videoBitRate = defaultBitrateFor(videoSize);
+                if (isHEVCSupported) videoBitRate = videoBitRate * 6 / 10;
             }
             int audioBitRate = AUDIO_BIT_RATE;
             if (this.maxAudioBitRate > -1) {
@@ -679,7 +682,8 @@ class Camera2 extends CameraBase {
                 recordFps = Math.min(recordFps, this.maxVideoFrameRate);
             }
             mMediaRecorder.setVideoFrameRate(recordFps);
-            mMediaRecorder.setVideoEncodingBitRate(Math.min(videoBitRate, maxVideoBitrate));
+            mMediaRecorder.setVideoEncodingBitRate(videoBitRate);
+            Log.d(TAG, "recording " + videoSize + " @" + recordFps + "fps bitrate=" + videoBitRate);
             mMediaRecorder.setAudioEncodingBitRate(audioBitRate);
 
             if (isHEVCSupported) {
@@ -806,6 +810,16 @@ class Camera2 extends CameraBase {
 
     private static int longSide(Size s) {
         return Math.max(s.getWidth(), s.getHeight());
+    }
+
+    /** PATCH: default H.264 bitrate by short side: 480p 3, 720p 8, 1080p 12, 1440p 20, 2160p 40 Mbps (30 fps). */
+    private static int defaultBitrateFor(Size s) {
+        int ss = s == null ? 1080 : shortSide(s);
+        if (ss >= 2160) return 40_000_000;
+        if (ss >= 1440) return 20_000_000;
+        if (ss >= 1080) return 12_000_000;
+        if (ss >= 720) return 8_000_000;
+        return 3_000_000;
     }
 
     private static int targetShortSide(int quality) {

@@ -58,8 +58,8 @@ export interface VideoRecorderOptions {
   autoShow?: boolean;
   previewFrames?: VideoRecorderPreviewFrame[];
   /**
-   * The default bitrate is 4.5Mbps
-   * @default 4500000
+   * Android default scales with recording size: 3 Mbps 480p, 8 Mbps 720p, 12 Mbps 1080p, 40 Mbps 2160p
+   * @default by quality
    * @type {number}
    * @memberof VideoRecorderOptions
    */

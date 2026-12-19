@@ -46,7 +46,7 @@ public class VideoRecorderPlugin extends Plugin {
     private int currentCameraPositionInt = 1; // Track camera position ourselves: 0 = back, 1 = front
     private Timer audioFeedbackTimer;
     private boolean timerStarted;
-    private Integer videoBitrate = 3000000;
+    private Integer videoBitrate = -1; // -1: pick a default from the recording size
     private boolean _isFlashEnabled = false;
     private Integer previousBackgroundColor = null;
 
@@ -123,7 +123,7 @@ public class VideoRecorderPlugin extends Plugin {
         currentFrameConfig = new FrameConfig(defaultFrame);
         previewFrameConfigs = new HashMap<>();
 
-        this.videoBitrate = call.getInt("videoBitrate", 3000000);
+        this.videoBitrate = call.getInt("videoBitrate", -1);
 
         // flash is turned off by default when initializing camera
         this._isFlashEnabled = false;
