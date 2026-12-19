@@ -51,3 +51,6 @@ previous meter, and `destroy()` always stops it.
 
 - `android/src/test/run-audio-level-tests.sh` (JUnit through plain `javac`; set `JUNIT` and `HAMCREST` to the jars)
 - `ios/Tests/AudioLevelTests/run.sh` (assertion harness through `swiftc`)
+
+`getAudioLevel()` only opens the Android probe between `initialize()` and `destroy()`: polling after `destroy()`
+returns 0 and leaves the microphone closed.

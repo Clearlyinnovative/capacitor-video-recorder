@@ -53,6 +53,7 @@ public class VideoRecorderPlugin extends Plugin {
     private AudioLevelProbe audioProbe;
     private volatile long recordingRequestedAt = 0; // startRecording() was called and the camera may not report isRecording yet
     private volatile boolean appPaused = false;
+    private volatile boolean cameraActive = false; // between initialize() and destroy(): the only time getAudioLevel may open the mic
 
     PluginCall getCall() {
         return call;
@@ -159,7 +160,7 @@ public class VideoRecorderPlugin extends Plugin {
         String input = "Microphone";
         try {
             AudioLevelProbe p = probe();
-            if (fancyCamera != null && !appPaused) {
+            if (fancyCamera != null && cameraActive && !appPaused) {
                 boolean recording = fancyCamera.cameraRecording();
                 long requestedAt = recordingRequestedAt;
                 if (!recording && requestedAt != 0 && System.currentTimeMillis() - requestedAt > 4000) {
@@ -199,6 +200,7 @@ public class VideoRecorderPlugin extends Plugin {
         this._isFlashEnabled = false;
 
         fancyCamera = new FancyCamera(this.getContext());
+        cameraActive = true;
         fancyCamera.setMaxVideoBitrate(this.videoBitrate);
         fancyCamera.setDisableHEVC(true);
         fancyCamera.setListener(new CameraEventListenerUI() {
@@ -330,6 +332,7 @@ public class VideoRecorderPlugin extends Plugin {
             }
         });
 
+        cameraActive = false;
         recordingRequestedAt = 0;
         if (audioProbe != null) audioProbe.release();
         fancyCamera.release();
