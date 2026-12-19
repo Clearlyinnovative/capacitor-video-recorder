@@ -61,15 +61,11 @@ public class VideoRecorderPlugin extends Plugin {
         if (fancyCamera.hasPermission()) {
             if (getCall() != null) {
                 getCall().resolve();
-            } else if (savedLastCall != null) {
-                savedLastCall.resolve();
             }
             startCamera();
         } else {
             if (getCall() != null) {
                 getCall().reject("");
-            } else if (savedLastCall != null) {
-                savedLastCall.reject("");
             }
         }
     }
