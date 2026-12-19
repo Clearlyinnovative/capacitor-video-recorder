@@ -499,11 +499,18 @@ public class VideoRecorderPlugin extends Plugin {
 
         ViewGroup.LayoutParams oldParams = fancyCamera.getLayoutParams();
 
-        if (frameConfig.width != -1) {
+        boolean fillWidth = frameConfig.width == FrameConfig.FILL;
+        boolean fillHeight = frameConfig.height == FrameConfig.FILL;
+
+        if (fillWidth) {
+            width = ViewGroup.LayoutParams.MATCH_PARENT;
+        } else if (frameConfig.width != -1) {
             width = getPixels(frameConfig.width);
         }
 
-        if (frameConfig.height != -1) {
+        if (fillHeight) {
+            height = ViewGroup.LayoutParams.MATCH_PARENT;
+        } else if (frameConfig.height != -1) {
             height = getPixels(frameConfig.height);
         }
 
@@ -512,7 +519,9 @@ public class VideoRecorderPlugin extends Plugin {
         fancyCamera.setLayoutParams(oldParams);
 
         // Center the preview frame vertically if y is 0 and height and width are -1
-        if (frameConfig.y == 0 && frameConfig.height == -1 && frameConfig.width == -1) {
+        if (fillHeight) {
+            fancyCamera.setY(getPixels((int) frameConfig.y));
+        } else if (frameConfig.y == 0 && frameConfig.height == -1 && frameConfig.width == -1) {
             fancyCamera.setY((deviceHeight - height) / 2);
         } else {
             fancyCamera.setY(getPixels((int) frameConfig.y));
@@ -613,13 +622,25 @@ public class VideoRecorderPlugin extends Plugin {
         DropShadow dropShadow;
         boolean mirrorFrontCam;
 
+        /** Sentinel for the string value 'fill': match the parent view. */
+        static final int FILL = -2;
+
+        /** Reads a number, the string 'fill' (FILL), or falls back to -1 (auto aspect-ratio sizing). */
+        private static int parseDimension(JSObject object, String key) {
+            if ("fill".equals(object.getString(key))) {
+                return FILL;
+            }
+            Integer value = object.getInteger(key, -1);
+            return value == null ? -1 : value;
+        }
+
         FrameConfig(JSObject object) {
             id = object.getString("id");
             stackPosition = object.getString("stackPosition", "back");
             x = object.getInteger("x", 0).floatValue();
             y = object.getInteger("y", 0).floatValue();
-            width = object.getInteger("width", -1);
-            height = object.getInteger("height", -1);
+            width = parseDimension(object, "width");
+            height = parseDimension(object, "height");
             borderRadius = object.getInteger("borderRadius", 0);
             JSObject ds = object.getJSObject("dropShadow");
             dropShadow = new DropShadow(ds != null ? ds : new JSObject());
