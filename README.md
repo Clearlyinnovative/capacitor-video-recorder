@@ -16,6 +16,7 @@ Changes vs upstream 7.5.0:
 - Android: removed `savedLastCall` references (gone in newer Capacitor).
 - Android: no hard-pinned AGP classpath inside an app; `proguard-android-optimize.txt`.
 - iOS: `destroy()` restores the web view background/opacity (and window colour) that `initialize()` found instead of hard-coding `UIColor.white`, which flashed white behind the page when leaving a camera screen.
+- `getAudioLevel()` (new, both platforms): `{ level: 0..1, input: string }`, usable before and during recording; see [docs/AUDIO_LEVEL.md](docs/AUDIO_LEVEL.md).
 - `dist/` is committed so the package installs straight from git (no build step).
 
 Install:
@@ -172,6 +173,7 @@ The demo app can be found in the Example folder of this repo
 * [`resumeRecording()`](#resumerecording)
 * [`getRecordingState()`](#getrecordingstate)
 * [`getDuration()`](#getduration)
+* [`getAudioLevel()`](#getaudiolevel)
 * [`addListener('onVolumeInput', ...)`](#addlisteneronvolumeinput-)
 * [Interfaces](#interfaces)
 * [Type Aliases](#type-aliases)
@@ -388,6 +390,35 @@ getDuration() => Promise<{ value: number; }>
 ```
 
 **Returns:** <code>Promise&lt;{ value: number; }&gt;</code>
+
+--------------------
+
+
+### getAudioLevel()
+
+```typescript
+getAudioLevel() => Promise<{ level: number; input: string; }>
+```
+
+Current microphone level and input route. Works as soon as `initialize()` resolved (camera preview up,
+not recording) and during a recording. Poll it, about 10 times a second is plenty; each call is cheap.
+
+`level` is 0..1: decibels (relative to full scale) mapped linearly from -60 dB (or quieter) = 0 to
+0 dB = 1, so normal speech sits around 0.4 to 0.8. It is the average power on iOS and the peak since
+the previous call on Android, so smooth it (e.g. an exponential moving average) if you draw a meter.
+`level` is 0 (it never rejects) when microphone permission is missing, before `initialize()`, after
+`destroy()`, while the app is in the background, while a recording is paused on Android, or when the
+microphone cannot be opened.
+
+`input` is the name of the current microphone route, e.g. `'iPhone Microphone'`, `'AirPods Pro'`,
+`'Microphone'` (Android built-in), `'USB Microphone'`; `'Microphone'` when unknown.
+
+Android keeps one microphone client at a time: before recording it opens an `AudioRecord` probe on
+the first call and closes it again 1.5 s after the last call; `startRecording()` closes it before the
+recorder starts and during recording the level comes from the recorder itself. `destroy()` releases
+everything. iOS reads the metering recorder that `initialize()` starts; `destroy()` stops it.
+
+**Returns:** <code>Promise&lt;{ level: number; input: string; }&gt;</code>
 
 --------------------
 

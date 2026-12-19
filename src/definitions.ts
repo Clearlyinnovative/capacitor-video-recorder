@@ -36,6 +36,26 @@ export interface VideoRecorderPlugin {
   getDuration(): Promise<{
     value: number;
   }>;
+  /**
+   * Current microphone level and input route. Works as soon as `initialize()` resolved (camera preview up,
+   * not recording) and during a recording. Poll it, about 10 times a second is plenty; each call is cheap.
+   *
+   * `level` is 0..1: decibels (relative to full scale) mapped linearly from -60 dB (or quieter) = 0 to
+   * 0 dB = 1, so normal speech sits around 0.4 to 0.8. It is the average power on iOS and the peak since
+   * the previous call on Android, so smooth it (e.g. an exponential moving average) if you draw a meter.
+   * `level` is 0 (it never rejects) when microphone permission is missing, before `initialize()`, after
+   * `destroy()`, while the app is in the background, while a recording is paused on Android, or when the
+   * microphone cannot be opened.
+   *
+   * `input` is the name of the current microphone route, e.g. `'iPhone Microphone'`, `'AirPods Pro'`,
+   * `'Microphone'` (Android built-in), `'USB Microphone'`; `'Microphone'` when unknown.
+   *
+   * Android keeps one microphone client at a time: before recording it opens an `AudioRecord` probe on
+   * the first call and closes it again 1.5 s after the last call; `startRecording()` closes it before the
+   * recorder starts and during recording the level comes from the recorder itself. `destroy()` releases
+   * everything. iOS reads the metering recorder that `initialize()` starts; `destroy()` stops it.
+   */
+  getAudioLevel(): Promise<{ level: number; input: string }>;
   addListener(
     eventName: 'onVolumeInput',
     listenerFunc: (event: { value: number }) => void,

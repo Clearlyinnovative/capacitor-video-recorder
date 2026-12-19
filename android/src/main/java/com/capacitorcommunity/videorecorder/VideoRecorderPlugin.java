@@ -49,6 +49,10 @@ public class VideoRecorderPlugin extends Plugin {
     private Integer videoBitrate = -1; // -1: pick a default from the recording size
     private boolean _isFlashEnabled = false;
     private Integer previousBackgroundColor = null;
+    // getAudioLevel: the idle-time microphone probe and the hand-off flags (see getAudioLevel)
+    private AudioLevelProbe audioProbe;
+    private volatile long recordingRequestedAt = 0; // startRecording() was called and the camera may not report isRecording yet
+    private volatile boolean appPaused = false;
 
     PluginCall getCall() {
         return call;
@@ -114,6 +118,72 @@ public class VideoRecorderPlugin extends Plugin {
     @Override
     public void load() {
         super.load();
+    }
+
+    @Override
+    protected void handleOnPause() {
+        appPaused = true;
+        if (audioProbe != null) audioProbe.release();
+        super.handleOnPause();
+    }
+
+    @Override
+    protected void handleOnResume() {
+        appPaused = false;
+        super.handleOnResume();
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        if (audioProbe != null) audioProbe.release();
+        super.handleOnDestroy();
+    }
+
+    private AudioLevelProbe probe() {
+        if (audioProbe == null) audioProbe = new AudioLevelProbe(getContext());
+        return audioProbe;
+    }
+
+    /**
+     * Microphone level 0..1 and the input route name; never rejects.
+     *
+     * Mic hand-off (one client at a time): before a recording the level comes from an AudioRecord probe
+     * (AudioLevelProbe); startRecording() releases that probe first, and from then until the recording is over
+     * the level comes from the recording MediaRecorder's getMaxAmplitude(). While a recording is being set up
+     * (requested, camera not yet recording) the answer is 0 and the probe is NOT reopened. Backgrounded,
+     * paused or without permission the answer is 0.
+     */
+    @PluginMethod()
+    public void getAudioLevel(PluginCall call) {
+        float level = 0f;
+        String input = "Microphone";
+        try {
+            AudioLevelProbe p = probe();
+            if (fancyCamera != null && !appPaused) {
+                boolean recording = fancyCamera.cameraRecording();
+                long requestedAt = recordingRequestedAt;
+                if (!recording && requestedAt != 0 && System.currentTimeMillis() - requestedAt > 4000) {
+                    recordingRequestedAt = 0; // the recording never started
+                    requestedAt = 0;
+                }
+                if (recording) {
+                    recordingRequestedAt = 0;
+                    p.release();
+                    level = AudioLevelMath.levelFromAmplitude(fancyCamera.getRecordingAmplitude());
+                } else if (requestedAt == 0) {
+                    level = p.poll();
+                } else {
+                    p.release();
+                }
+            }
+            input = p.inputName();
+        } catch (RuntimeException e) {
+            level = 0f;
+        }
+        JSObject result = new JSObject();
+        result.put("level", (double) level);
+        result.put("input", input);
+        call.resolve(result);
     }
 
     @PluginMethod()
@@ -260,6 +330,8 @@ public class VideoRecorderPlugin extends Plugin {
             }
         });
 
+        recordingRequestedAt = 0;
+        if (audioProbe != null) audioProbe.release();
         fancyCamera.release();
         call.resolve();
     }
@@ -312,6 +384,9 @@ public class VideoRecorderPlugin extends Plugin {
             fancyCamera.enableFlash();
         }
 
+        // One client of the microphone at a time: free the level probe before MediaRecorder opens the mic.
+        recordingRequestedAt = System.currentTimeMillis();
+        if (audioProbe != null) audioProbe.release();
         fancyCamera.startRecording();
         call.resolve();
     }
@@ -319,6 +394,7 @@ public class VideoRecorderPlugin extends Plugin {
     @PluginMethod()
     public void stopRecording(PluginCall call) {
         this.call = call;
+        recordingRequestedAt = 0;
 
         // turn off flash if flash is enabled and camera is back camera
         if (this._isFlashEnabled && fancyCamera.getCameraPosition() == 0) {

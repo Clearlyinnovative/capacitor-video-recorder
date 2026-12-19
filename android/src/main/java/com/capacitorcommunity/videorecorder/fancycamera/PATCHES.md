@@ -23,3 +23,5 @@ selection or the CamcorderProfile camera id.
 - Default video bitrate scales with recording size (3/8/12/20/40 Mbps); the plugin no longer forces 3 Mbps. An explicit videoBitrate is used as given.
 
 - Pause/resume (see `docs/PAUSE_RESUME.md`): `Camera2.pauseRecording()/resumeRecording()` call `MediaRecorder.pause()/resume()` (API 24+); the capture session and preview keep running. The duration counter stops while paused. Camera1 returns `UNSUPPORTED`.
+
+- `FancyCamera.getRecordingAmplitude()`: peak amplitude of the recording MediaRecorder since the previous call (0 when idle or paused), used by the plugin's `getAudioLevel()` while recording. The idle-time probe lives in the plugin package (`AudioLevelProbe`), not here.

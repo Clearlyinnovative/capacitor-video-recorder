@@ -191,6 +191,10 @@ export class VideoRecorderWeb extends WebPlugin implements VideoRecorderPlugin {
 	getRecordingState(): Promise<{ state: 'idle' | 'recording' | 'paused' }> {
 		return Promise.resolve({ state: 'idle' });
 	}
+	getAudioLevel(): Promise<{ level: number; input: string }> {
+		// No metering on the web mock: a silent level and a generic input name.
+		return Promise.resolve({ level: 0, input: 'Microphone' });
+	}
 	getDuration(): Promise<{ value: number }> {
 		return Promise.resolve({ value: 0 });
 	}

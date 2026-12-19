@@ -434,6 +434,20 @@ public class FancyCamera extends TextureView implements TextureView.SurfaceTextu
         return amp;
     }
 
+    /**
+     * PATCH: peak sample magnitude (0..32767) heard by the recording's MediaRecorder since the previous call,
+     * 0 when not recording or paused. Independent of setEnableAudioLevels (which only gates the legacy timer).
+     */
+    public int getRecordingAmplitude() {
+        try {
+            if (!cameraBase.cameraRecording() || cameraBase.cameraPaused()) return 0;
+            android.media.MediaRecorder r = cameraBase.getRecorder();
+            return r == null ? 0 : Math.max(0, r.getMaxAmplitude());
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
     public double getDB() {
         return 20 * Math.log10(getAmplitude() / 32767.0);
     }

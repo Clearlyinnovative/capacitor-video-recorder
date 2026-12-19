@@ -183,6 +183,7 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
         CAPPluginMethod(name: "resumeRecording", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getRecordingState", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getDuration", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getAudioLevel", returnType: CAPPluginReturnPromise),
     ]
 
     var capWebView: WKWebView!
@@ -354,10 +355,46 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
     }
 
     @objc func levelTimerCallback(_ timer: Timer?) {
-        self.audioRecorder?.updateMeters()
-        // let peakDecebels: Float = (self.audioRecorder?.peakPower(forChannel: 1))!
-        let averagePower: Float = (self.audioRecorder?.averagePower(forChannel: 1))!
+        guard let recorder = self.audioRecorder else { return }
+        recorder.updateMeters()
+        // let peakDecebels: Float = recorder.peakPower(forChannel: 1)
+        let averagePower: Float = recorder.averagePower(forChannel: 1)
         self.notifyListeners("onVolumeInput", data: ["value":averagePower])
+    }
+
+    /// Stops the metering recorder (the level meter's own microphone client) and its timer. Idempotent.
+    private func stopAudioMetering() {
+        self.audioLevelTimer?.invalidate()
+        self.audioLevelTimer = nil
+        if let recorder = self.audioRecorder {
+            if recorder.isRecording { recorder.stop() }
+            recorder.isMeteringEnabled = false
+        }
+        self.audioRecorder = nil
+    }
+
+    /**
+     * Microphone level 0..1 and the input route name; never rejects.
+     * Works from initialize() on, before and during recording (also while paused), because it reads the
+     * metering AVAudioRecorder that initialize() starts next to the capture session; it does not touch
+     * the capture session, the movie output or the pause/resume segments. Level is
+     * AudioLevel.level(fromDecibels: averagePower): -60..0 dB mapped to 0..1. Without microphone
+     * permission, before initialize(), after destroy(), or when the recorder is not running, level is 0.
+     */
+    @objc func getAudioLevel(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            var level: Float = 0
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+               let recorder = self.audioRecorder, recorder.isRecording {
+                recorder.updateMeters()
+                level = AudioLevel.level(fromDecibels: recorder.averagePower(forChannel: 0))
+            }
+            let portName = AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName
+            call.resolve([
+                "level": Double(level),
+                "input": AudioLevel.inputName(portName: portName)
+            ])
+        }
     }
 
 
@@ -487,6 +524,7 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
                             AVNumberOfChannelsKey : 2,
                             AVEncoderAudioQualityKey : AVAudioQuality.max.rawValue
                             ] as [String : Any]
+                        self.stopAudioMetering() // initialize() without destroy(): do not leak the previous meter and timer
                         self.audioRecorder = try AVAudioRecorder(url: URL(fileURLWithPath: "/dev/null"), settings: settings)
                         self.audioRecorder?.isMeteringEnabled = true
                         self.audioRecorder?.prepareToRecord()
@@ -539,15 +577,13 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
             self.savedWebViewBackground = nil
             self.savedScrollViewBackground = nil
             self.savedWindowBackground = nil
+            self.stopAudioMetering() // the microphone is never left open after destroy()
             if (self.captureSession != nil) {
 				// Need to destroy all preview layers
                 self.previewFrameConfigs = []
                 self.currentFrameConfig = FrameConfig(["id": "default"])
                 if (self.captureSession!.isRunning) {
                     self.captureSession!.stopRunning()
-                }
-                if (self.audioRecorder != nil && self.audioRecorder!.isRecording) {
-                    self.audioRecorder!.stop()
                 }
                 // destroy while recording or paused: drop the take and its segments
                 if let out = self.videoOutput, out.isRecording {
@@ -565,8 +601,6 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
                 self.videoOutput = nil
                 self.cameraView = nil
                 self.captureSession = nil
-                self.audioRecorder = nil
-                self.audioLevelTimer?.invalidate()
                 self.currentCamera = 0
                 self.frontCamera = nil
                 self.backCamera = nil

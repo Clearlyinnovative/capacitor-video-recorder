@@ -185,6 +185,10 @@ var capacitorExample = (function (exports, core) {
         getRecordingState() {
             return Promise.resolve({ state: 'idle' });
         }
+        getAudioLevel() {
+            // No metering on the web mock: a silent level and a generic input name.
+            return Promise.resolve({ level: 0, input: 'Microphone' });
+        }
         getDuration() {
             return Promise.resolve({ value: 0 });
         }
