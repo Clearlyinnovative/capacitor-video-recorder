@@ -15,6 +15,7 @@ Changes vs upstream 7.5.0:
 - iOS: `destroy()` no longer crashes in scene-based apps (no app delegate window).
 - Android: removed `savedLastCall` references (gone in newer Capacitor).
 - Android: no hard-pinned AGP classpath inside an app; `proguard-android-optimize.txt`.
+- iOS: `destroy()` restores the web view background/opacity (and window colour) that `initialize()` found instead of hard-coding `UIColor.white`, which flashed white behind the page when leaving a camera screen.
 - `dist/` is committed so the package installs straight from git (no build step).
 
 Install:

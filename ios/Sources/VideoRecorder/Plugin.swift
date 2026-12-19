@@ -186,6 +186,11 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
     ]
 
     var capWebView: WKWebView!
+    // Web view / window appearance as found before initialize() made it see-through; destroy() puts it back.
+    private var savedWebViewBackground: UIColor?
+    private var savedWebViewOpaque: Bool?
+    private var savedScrollViewBackground: UIColor?
+    private var savedWindowBackground: UIColor?
 
     var cameraView: CameraView!
     var captureSession: AVCaptureSession?
@@ -379,6 +384,13 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
                 DispatchQueue.main.async {
                     do {
                         // Set webview to transparent and set the app window background to white
+                        // (remember what it was, but only the first time: a second initialize() must not save the see-through state)
+                        if self.savedWebViewOpaque == nil, let web = self.capWebView {
+                            self.savedWebViewOpaque = web.isOpaque
+                            self.savedWebViewBackground = web.backgroundColor
+                            self.savedScrollViewBackground = web.scrollView.backgroundColor
+                            self.savedWindowBackground = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.backgroundColor
+                        }
                         if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
                             windowScene.windows.first?.backgroundColor = UIColor.white
                         }
@@ -513,12 +525,20 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
     @objc func destroy(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             // Scene-based apps (Capacitor 8+ template) have no app delegate window; use the scene like initialize()
+            // Restore what initialize() found (the Capacitor-configured background, e.g. ios.backgroundColor),
+            // not a hard-coded white: white flashed through the page while the next screen painted.
             if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
-                windowScene.windows.first?.backgroundColor = UIColor.black
+                windowScene.windows.first?.backgroundColor = self.savedWindowBackground ?? UIColor.black
             }
-
-            self.capWebView?.isOpaque = true
-            self.capWebView?.backgroundColor = UIColor.white
+            self.capWebView?.isOpaque = self.savedWebViewOpaque ?? true
+            self.capWebView?.backgroundColor = self.savedWebViewBackground ?? UIColor.black
+            if let scrollBackground = self.savedScrollViewBackground {
+                self.capWebView?.scrollView.backgroundColor = scrollBackground
+            }
+            self.savedWebViewOpaque = nil
+            self.savedWebViewBackground = nil
+            self.savedScrollViewBackground = nil
+            self.savedWindowBackground = nil
             if (self.captureSession != nil) {
 				// Need to destroy all preview layers
                 self.previewFrameConfigs = []
