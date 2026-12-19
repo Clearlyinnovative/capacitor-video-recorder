@@ -18,6 +18,21 @@ export interface VideoRecorderPlugin {
   stopRecording(): Promise<{
     videoUrl: string;
   }>;
+  /**
+   * Pause the current recording. The preview keeps running; the file keeps growing only after
+   * `resumeRecording()`. The final file is one continuous video without the paused time.
+   * Rejects with code `NOT_RECORDING` (nothing is recording) or `ALREADY_PAUSED`.
+   * Android: API 24+ (MediaRecorder.pause). iOS: native on iOS 18+, segment join on older iOS.
+   */
+  pauseRecording(): Promise<void>;
+  /**
+   * Resume a paused recording. Rejects with code `NOT_RECORDING` or `NOT_PAUSED`.
+   */
+  resumeRecording(): Promise<void>;
+  /**
+   * Current recording state. `stopRecording()` and `destroy()` work in any non-idle state.
+   */
+  getRecordingState(): Promise<{ state: VideoRecorderState }>;
   getDuration(): Promise<{
     value: number;
   }>;
@@ -26,6 +41,17 @@ export interface VideoRecorderPlugin {
     listenerFunc: (event: { value: number }) => void,
   ): Promise<PluginListenerHandle>;
 }
+export type VideoRecorderState = 'idle' | 'recording' | 'paused';
+
+/** Error codes (`error.code`) used by pauseRecording / resumeRecording. */
+export type VideoRecorderPauseErrorCode =
+  | 'NOT_RECORDING'
+  | 'ALREADY_PAUSED'
+  | 'NOT_PAUSED'
+  | 'PAUSE_FAILED'
+  | 'RESUME_FAILED'
+  | 'UNSUPPORTED';
+
 export interface VideoRecorderPreviewFrame {
   id: string;
   stackPosition?: 'front' | 'back';

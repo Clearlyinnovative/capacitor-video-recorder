@@ -26,6 +26,23 @@ export interface VideoRecorderPlugin {
     stopRecording(): Promise<{
         videoUrl: string;
     }>;
+    /**
+     * Pause the current recording. The preview keeps running; the file keeps growing only after
+     * `resumeRecording()`. The final file is one continuous video without the paused time.
+     * Rejects with code `NOT_RECORDING` (nothing is recording) or `ALREADY_PAUSED`.
+     * Android: API 24+ (MediaRecorder.pause). iOS: native on iOS 18+, segment join on older iOS.
+     */
+    pauseRecording(): Promise<void>;
+    /**
+     * Resume a paused recording. Rejects with code `NOT_RECORDING` or `NOT_PAUSED`.
+     */
+    resumeRecording(): Promise<void>;
+    /**
+     * Current recording state. `stopRecording()` and `destroy()` work in any non-idle state.
+     */
+    getRecordingState(): Promise<{
+        state: VideoRecorderState;
+    }>;
     getDuration(): Promise<{
         value: number;
     }>;
@@ -33,6 +50,9 @@ export interface VideoRecorderPlugin {
         value: number;
     }) => void): Promise<PluginListenerHandle>;
 }
+export declare type VideoRecorderState = 'idle' | 'recording' | 'paused';
+/** Error codes (`error.code`) used by pauseRecording / resumeRecording. */
+export declare type VideoRecorderPauseErrorCode = 'NOT_RECORDING' | 'ALREADY_PAUSED' | 'NOT_PAUSED' | 'PAUSE_FAILED' | 'RESUME_FAILED' | 'UNSUPPORTED';
 export interface VideoRecorderPreviewFrame {
     id: string;
     stackPosition?: 'front' | 'back';
@@ -64,8 +84,8 @@ export interface VideoRecorderOptions {
     autoShow?: boolean;
     previewFrames?: VideoRecorderPreviewFrame[];
     /**
-     * The default bitrate is 4.5Mbps
-     * @default 4500000
+     * Android default scales with recording size: 3 Mbps 480p, 8 Mbps 720p, 12 Mbps 1080p, 40 Mbps 2160p
+     * @default by quality
      * @type {number}
      * @memberof VideoRecorderOptions
      */

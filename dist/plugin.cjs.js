@@ -175,6 +175,17 @@ class VideoRecorderWeb extends core.WebPlugin {
         console.warn('VideoRecorder: No web mock available for stopRecording');
         return Promise.resolve({ videoUrl: 'some/file/path' });
     }
+    pauseRecording() {
+        console.warn('VideoRecorder: No web mock available for pauseRecording');
+        return Promise.reject(Object.assign(new Error('Cannot pause: no recording in progress'), { code: 'NOT_RECORDING' }));
+    }
+    resumeRecording() {
+        console.warn('VideoRecorder: No web mock available for resumeRecording');
+        return Promise.reject(Object.assign(new Error('Cannot resume: no recording in progress'), { code: 'NOT_RECORDING' }));
+    }
+    getRecordingState() {
+        return Promise.resolve({ state: 'idle' });
+    }
     getDuration() {
         return Promise.resolve({ value: 0 });
     }

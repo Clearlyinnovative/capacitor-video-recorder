@@ -329,6 +329,51 @@ public class VideoRecorderPlugin extends Plugin {
     }
 
     @PluginMethod()
+    public void pauseRecording(PluginCall call) {
+        if (fancyCamera == null) {
+            call.reject("Camera is not initialized", "NOT_RECORDING");
+            return;
+        }
+        rejectOrResolve(call, fancyCamera.pauseRecording(), "pause");
+    }
+
+    @PluginMethod()
+    public void resumeRecording(PluginCall call) {
+        if (fancyCamera == null) {
+            call.reject("Camera is not initialized", "NOT_RECORDING");
+            return;
+        }
+        rejectOrResolve(call, fancyCamera.resumeRecording(), "resume");
+    }
+
+    private void rejectOrResolve(PluginCall call, String code, String what) {
+        if (code == null) {
+            call.resolve();
+            return;
+        }
+        String msg;
+        switch (code) {
+            case "NOT_RECORDING": msg = "Cannot " + what + ": no recording in progress"; break;
+            case "ALREADY_PAUSED": msg = "Cannot pause: recording is already paused"; break;
+            case "NOT_PAUSED": msg = "Cannot resume: recording is not paused"; break;
+            case "UNSUPPORTED": msg = "Pause/resume is not supported on this camera implementation"; break;
+            default: msg = "Failed to " + what + " the recording"; break;
+        }
+        call.reject(msg, code);
+    }
+
+    @PluginMethod()
+    public void getRecordingState(PluginCall call) {
+        String state = "idle";
+        if (fancyCamera != null && fancyCamera.cameraRecording()) {
+            state = fancyCamera.cameraPaused() ? "paused" : "recording";
+        }
+        JSObject ret = new JSObject();
+        ret.put("state", state);
+        call.resolve(ret);
+    }
+
+    @PluginMethod()
     public void flipCamera(PluginCall call) {
         fancyCamera.toggleCamera();
 

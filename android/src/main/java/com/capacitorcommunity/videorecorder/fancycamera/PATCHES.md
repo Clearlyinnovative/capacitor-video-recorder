@@ -21,3 +21,5 @@ selection or the CamcorderProfile camera id.
   repeating request begins (was posted to the main looper after the repeating request had started).
 
 - Default video bitrate scales with recording size (3/8/12/20/40 Mbps); the plugin no longer forces 3 Mbps. An explicit videoBitrate is used as given.
+
+- Pause/resume (see `docs/PAUSE_RESUME.md`): `Camera2.pauseRecording()/resumeRecording()` call `MediaRecorder.pause()/resume()` (API 24+); the capture session and preview keep running. The duration counter stops while paused. Camera1 returns `UNSUPPORTED`.

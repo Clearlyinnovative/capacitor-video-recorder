@@ -116,6 +116,19 @@ public abstract class CameraBase {
 
     abstract void stopRecording();
 
+    /** PATCH: pause/resume. Return null on success or an error code string. Default: unsupported (Camera1). */
+    String pauseRecording() {
+        return "UNSUPPORTED";
+    }
+
+    String resumeRecording() {
+        return "UNSUPPORTED";
+    }
+
+    boolean cameraPaused() {
+        return false;
+    }
+
     abstract void toggleCamera();
 
     abstract void updatePreview();
@@ -150,20 +163,27 @@ public abstract class CameraBase {
         this.listener = listener;
     }
 
+    /** PATCH: the duration counter stops while a recording is paused. */
+    volatile boolean durationPaused = false;
+
     void startDurationTimer() {
+        durationPaused = false;
         mTimer = new Timer();
         mTimerTask = new TimerTask() {
             @Override
             public void run() {
-                mDuration += 1;
+                if (!durationPaused) {
+                    mDuration += 1;
+                }
             }
         };
         mTimer.schedule(mTimerTask, 0, 1000);
     }
 
     void stopDurationTimer() {
-        mTimerTask.cancel();
-        mTimer.cancel();
+        if (mTimerTask != null) mTimerTask.cancel();
+        if (mTimer != null) mTimer.cancel();
+        durationPaused = false;
         mDuration = 0;
     }
 

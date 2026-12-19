@@ -167,9 +167,13 @@ The demo app can be found in the Example folder of this repo
 * [`hidePreviewFrame()`](#hidepreviewframe)
 * [`startRecording()`](#startrecording)
 * [`stopRecording()`](#stoprecording)
+* [`pauseRecording()`](#pauserecording)
+* [`resumeRecording()`](#resumerecording)
+* [`getRecordingState()`](#getrecordingstate)
 * [`getDuration()`](#getduration)
 * [`addListener('onVolumeInput', ...)`](#addlisteneronvolumeinput-)
 * [Interfaces](#interfaces)
+* [Type Aliases](#type-aliases)
 * [Enums](#enums)
 
 </docgen-index>
@@ -338,6 +342,44 @@ stopRecording() => Promise<{ videoUrl: string; }>
 --------------------
 
 
+### pauseRecording()
+
+```typescript
+pauseRecording() => Promise<void>
+```
+
+Pause the current recording. The preview keeps running; the file keeps growing only after
+`resumeRecording()`. The final file is one continuous video without the paused time.
+Rejects with code `NOT_RECORDING` (nothing is recording) or `ALREADY_PAUSED`.
+Android: API 24+ (MediaRecorder.pause). iOS: native on iOS 18+, segment join on older iOS.
+
+--------------------
+
+
+### resumeRecording()
+
+```typescript
+resumeRecording() => Promise<void>
+```
+
+Resume a paused recording. Rejects with code `NOT_RECORDING` or `NOT_PAUSED`.
+
+--------------------
+
+
+### getRecordingState()
+
+```typescript
+getRecordingState() => Promise<{ state: VideoRecorderState; }>
+```
+
+Current recording state. `stopRecording()` and `destroy()` work in any non-idle state.
+
+**Returns:** <code>Promise&lt;{ state: <a href="#videorecorderstate">VideoRecorderState</a>; }&gt;</code>
+
+--------------------
+
+
 ### getDuration()
 
 ```typescript
@@ -370,13 +412,13 @@ addListener(eventName: 'onVolumeInput', listenerFunc: (event: { value: number; }
 
 #### VideoRecorderOptions
 
-| Prop                | Type                                                                  | Description                    | Default              |
-| ------------------- | --------------------------------------------------------------------- | ------------------------------ | -------------------- |
-| **`camera`**        | <code><a href="#videorecordercamera">VideoRecorderCamera</a></code>   |                                |                      |
-| **`quality`**       | <code><a href="#videorecorderquality">VideoRecorderQuality</a></code> |                                |                      |
-| **`autoShow`**      | <code>boolean</code>                                                  |                                |                      |
-| **`previewFrames`** | <code>VideoRecorderPreviewFrame[]</code>                              |                                |                      |
-| **`videoBitrate`**  | <code>number</code>                                                   | The default bitrate is 4.5Mbps | <code>4500000</code> |
+| Prop                | Type                                                                  | Description                                                                                        | Default                 |
+| ------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------- |
+| **`camera`**        | <code><a href="#videorecordercamera">VideoRecorderCamera</a></code>   |                                                                                                    |                         |
+| **`quality`**       | <code><a href="#videorecorderquality">VideoRecorderQuality</a></code> |                                                                                                    |                         |
+| **`autoShow`**      | <code>boolean</code>                                                  |                                                                                                    |                         |
+| **`previewFrames`** | <code>VideoRecorderPreviewFrame[]</code>                              |                                                                                                    |                         |
+| **`videoBitrate`**  | <code>number</code>                                                   | Android default scales with recording size: 3 Mbps 480p, 8 Mbps 720p, 12 Mbps 1080p, 40 Mbps 2160p | <code>by quality</code> |
 
 
 #### VideoRecorderPreviewFrame
@@ -399,6 +441,14 @@ addListener(eventName: 'onVolumeInput', listenerFunc: (event: { value: number; }
 | Prop         | Type                                      |
 | ------------ | ----------------------------------------- |
 | **`remove`** | <code>() =&gt; Promise&lt;void&gt;</code> |
+
+
+### Type Aliases
+
+
+#### VideoRecorderState
+
+<code>'idle' | 'recording' | 'paused'</code>
 
 
 ### Enums

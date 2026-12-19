@@ -179,6 +179,9 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
         CAPPluginMethod(name: "hidePreviewFrame", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "startRecording", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stopRecording", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pauseRecording", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "resumeRecording", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getRecordingState", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getDuration", returnType: CAPPluginReturnPromise),
     ]
 
@@ -204,6 +207,16 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
 
     var stopRecordingCall: CAPPluginCall?
 
+    // Pause/resume state. iOS 18+: AVCaptureFileOutput.pauseRecording()/resumeRecording() on one file.
+    // iOS < 18: each pause closes a segment file (session and preview keep running), resume starts a
+    // new segment, and stop joins the segments (see mergeSegments).
+    enum RecState { case idle, recording, paused }
+    var recState: RecState = .idle
+    var usingSegments = false          // true when the current recording uses the pre-iOS 18 segment approach
+    var segments: [URL] = []           // finished segment files (segment mode only)
+    var pendingPauseCall: CAPPluginCall?
+    var discardOnFinish = false        // destroy() while recording: delete the output instead of returning it
+
     var previewFrameConfigs: [FrameConfig] = []
     var currentFrameConfig: FrameConfig = FrameConfig(["id": "default"])
 
@@ -219,9 +232,120 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
      */
     public func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL, from connections: [AVCaptureConnection], error: Error?) {
         self.durationTimer?.invalidate()
-        self.stopRecordingCall?.resolve([
-            "videoUrl": self.bridge?.portablePath(fromLocalURL: outputFileURL)?.absoluteString as Any
-        ])
+        DispatchQueue.main.async {
+            self.handleFinished(outputFileURL, error: error)
+        }
+    }
+
+    private func finishedOK(_ error: Error?) -> Bool {
+        guard let error = error else { return true }
+        // AVFoundation reports e.g. "max duration reached" as an error with this flag set
+        return ((error as NSError).userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool) == true
+    }
+
+    private func handleFinished(_ url: URL, error: Error?) {
+        let ok = finishedOK(error)
+        if discardOnFinish {
+            try? FileManager.default.removeItem(at: url)
+            self.cleanupSegments()
+            self.discardOnFinish = false
+            self.recState = .idle
+            return
+        }
+        if usingSegments && recState == .paused {
+            // segment closed because of pause()
+            let call = pendingPauseCall
+            pendingPauseCall = nil
+            if ok {
+                segments.append(url)
+                call?.resolve()
+            } else {
+                // could not close the segment: the take is broken, end it
+                self.recState = .idle
+                self.cleanupSegments()
+                call?.reject("Failed to pause the recording: \(error?.localizedDescription ?? "unknown")", "PAUSE_FAILED")
+            }
+            return
+        }
+        // final stop
+        let call = self.stopRecordingCall
+        self.stopRecordingCall = nil
+        self.recState = .idle
+        self.pendingPauseCall?.resolve()
+        self.pendingPauseCall = nil
+        if usingSegments {
+            if ok { segments.append(url) }
+            let all = segments
+            segments = []
+            if all.isEmpty {
+                call?.reject("Recording failed: \(error?.localizedDescription ?? "no data")", "RECORDING_FAILED")
+            } else if all.count == 1 {
+                call?.resolve(["videoUrl": self.bridge?.portablePath(fromLocalURL: all[0])?.absoluteString as Any])
+            } else {
+                mergeSegments(all) { result in
+                    DispatchQueue.main.async {
+                        switch result {
+                        case .success(let merged):
+                            call?.resolve(["videoUrl": self.bridge?.portablePath(fromLocalURL: merged)?.absoluteString as Any])
+                        case .failure(let err):
+                            call?.reject("Failed to join recording segments: \(err.localizedDescription)", "MERGE_FAILED")
+                        }
+                    }
+                }
+            }
+            return
+        }
+        if ok {
+            call?.resolve(["videoUrl": self.bridge?.portablePath(fromLocalURL: url)?.absoluteString as Any])
+        } else {
+            call?.reject("Recording failed: \(error?.localizedDescription ?? "unknown")", "RECORDING_FAILED")
+        }
+    }
+
+    private func cleanupSegments() {
+        for u in segments { try? FileManager.default.removeItem(at: u) }
+        segments = []
+    }
+
+    /// Joins the segment files into one mp4 without re-encoding (passthrough). The first video track's
+    /// preferredTransform (rotation) is kept; audio and video of each segment are inserted together so
+    /// they stay in sync. Segment files are deleted on success.
+    func mergeSegments(_ urls: [URL], completion: @escaping (Result<URL, Error>) -> Void) {
+        let composition = AVMutableComposition()
+        var cursor = CMTime.zero
+        var transform: CGAffineTransform?
+        for url in urls {
+            let asset = AVURLAsset(url: url)
+            if transform == nil, let vt = asset.tracks(withMediaType: .video).first {
+                transform = vt.preferredTransform
+            }
+            do {
+                try composition.insertTimeRange(CMTimeRange(start: .zero, duration: asset.duration), of: asset, at: cursor)
+            } catch {
+                completion(.failure(error))
+                return
+            }
+            cursor = CMTimeAdd(cursor, asset.duration)
+        }
+        if let t = transform, let vt = composition.tracks(withMediaType: .video).first {
+            vt.preferredTransform = t
+        }
+        let outUrl = NSURL.fileURL(withPath: joinPath(left: NSTemporaryDirectory(), right: randomFileName() + ".mp4"))
+        guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
+            completion(.failure(NSError(domain: "VideoRecorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot create export session"])))
+            return
+        }
+        export.outputURL = outUrl
+        export.outputFileType = .mp4
+        export.shouldOptimizeForNetworkUse = false
+        export.exportAsynchronously {
+            if export.status == .completed {
+                for u in urls { try? FileManager.default.removeItem(at: u) }
+                completion(.success(outUrl))
+            } else {
+                completion(.failure(export.error ?? NSError(domain: "VideoRecorder", code: 2, userInfo: [NSLocalizedDescriptionKey: "Export failed"])))
+            }
+        }
     }
 
     @objc func levelTimerCallback(_ timer: Timer?) {
@@ -405,6 +529,16 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
                 if (self.audioRecorder != nil && self.audioRecorder!.isRecording) {
                     self.audioRecorder!.stop()
                 }
+                // destroy while recording or paused: drop the take and its segments
+                if let out = self.videoOutput, out.isRecording {
+                    self.discardOnFinish = true
+                    out.stopRecording()
+                } else {
+                    self.cleanupSegments()
+                }
+                self.recState = .idle
+                self.pendingPauseCall?.reject("Camera destroyed", "NOT_RECORDING")
+                self.pendingPauseCall = nil
                 self.cameraView?.removePreviewLayer()
                 self.captureVideoPreviewLayer = nil
                 self.cameraView?.removeFromSuperview()
@@ -663,6 +797,10 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
                             }
                         }
                     }
+                    self.usingSegments = false
+                    if #unavailable(iOS 18.0) { self.usingSegments = true }
+                    self.cleanupSegments()
+                    self.recState = .recording
                     self.videoOutput?.startRecording(to: fileUrl, recordingDelegate: self)
                     call.resolve()
                 }
@@ -675,8 +813,24 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
 	*/
     @objc func stopRecording(_ call: CAPPluginCall) {
         if (self.captureSession != nil) {
+            if self.usingSegments && self.recState == .paused && !(videoOutput?.isRecording ?? false) {
+                // stop while paused (segment mode): nothing is recording, just join the segments
+                DispatchQueue.main.async {
+                    self.stopRecordingCall = call
+                    if let last = self.segments.popLast() {
+                        self.recState = .idle
+                        self.handleFinished(last, error: nil)
+                    } else {
+                        self.recState = .idle
+                        self.stopRecordingCall = nil
+                        call.reject("Recording failed: no data", "RECORDING_FAILED")
+                    }
+                }
+                return
+            }
             if (videoOutput?.isRecording)! {
                 self.stopRecordingCall = call
+                if self.recState == .paused { self.recState = .idle } // native pause: file is finalised by stopRecording()
                 self.videoOutput!.stopRecording()
 
                 // turn off flash if flash is enabled and camera is back camera
@@ -700,15 +854,72 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
 	* Get current recording duration.
 	*/
     @objc func getDuration(_ call: CAPPluginCall) {
-        if (self.videoOutput!.isRecording == true) {
-            let duration = self.videoOutput?.recordedDuration;
-            if (duration != nil) {
-                call.resolve(["value":round(CMTimeGetSeconds(duration!))])
-            } else {
-                call.resolve(["value":0])
+        var total = 0.0
+        if usingSegments {
+            for u in segments { total += CMTimeGetSeconds(AVURLAsset(url: u).duration) }
+        }
+        if let out = self.videoOutput, out.isRecording {
+            total += CMTimeGetSeconds(out.recordedDuration)
+        }
+        call.resolve(["value": round(total)])
+    }
+
+    @objc func getRecordingState(_ call: CAPPluginCall) {
+        let s: String
+        switch recState {
+        case .idle: s = "idle"
+        case .recording: s = "recording"
+        case .paused: s = "paused"
+        }
+        call.resolve(["state": s])
+    }
+
+    /**
+     * Pause the current recording. iOS 18+: AVCaptureFileOutput.pauseRecording(). Earlier: closes the
+     * current segment file; the take is joined on stopRecording().
+     */
+    @objc func pauseRecording(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard self.captureSession != nil, self.recState != .idle else {
+                call.reject("Cannot pause: no recording in progress", "NOT_RECORDING"); return
             }
-        } else {
-            call.resolve(["value":0])
+            guard self.recState == .recording, let out = self.videoOutput, out.isRecording else {
+                call.reject("Cannot pause: recording is already paused", "ALREADY_PAUSED"); return
+            }
+            if self.usingSegments {
+                self.recState = .paused
+                self.pendingPauseCall = call
+                out.stopRecording() // delegate resolves `call` once the segment is closed
+            } else if #available(iOS 18.0, *) {
+                out.pauseRecording()
+                self.recState = .paused
+                call.resolve()
+            }
+        }
+    }
+
+    @objc func resumeRecording(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard self.captureSession != nil, self.recState != .idle else {
+                call.reject("Cannot resume: no recording in progress", "NOT_RECORDING"); return
+            }
+            guard self.recState == .paused, let out = self.videoOutput else {
+                call.reject("Cannot resume: recording is not paused", "NOT_PAUSED"); return
+            }
+            if self.usingSegments {
+                if out.isRecording {
+                    // previous segment is still closing; ask the caller to retry
+                    call.reject("Pause is still in progress, retry", "RESUME_FAILED"); return
+                }
+                let fileUrl = NSURL.fileURL(withPath: joinPath(left: NSTemporaryDirectory(), right: randomFileName() + ".mp4"))
+                self.recState = .recording
+                out.startRecording(to: fileUrl, recordingDelegate: self)
+                call.resolve()
+            } else if #available(iOS 18.0, *) {
+                out.resumeRecording()
+                self.recState = .recording
+                call.resolve()
+            }
         }
     }
 

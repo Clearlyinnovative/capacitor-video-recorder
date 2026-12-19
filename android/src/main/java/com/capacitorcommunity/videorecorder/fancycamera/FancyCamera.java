@@ -294,6 +294,19 @@ public class FancyCamera extends TextureView implements TextureView.SurfaceTextu
         cameraBase.stopRecording();
     }
 
+    /** PATCH: returns null on success, else an error code (NOT_RECORDING, ALREADY_PAUSED, NOT_PAUSED, UNSUPPORTED, ...). */
+    public String pauseRecording() {
+        return cameraBase.pauseRecording();
+    }
+
+    public String resumeRecording() {
+        return cameraBase.resumeRecording();
+    }
+
+    public boolean cameraPaused() {
+        return cameraBase.cameraPaused();
+    }
+
     public void startRecording() {
         deInitListener();
         cameraBase.startRecording();

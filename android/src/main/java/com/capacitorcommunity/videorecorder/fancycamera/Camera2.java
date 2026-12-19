@@ -91,6 +91,7 @@ class Camera2 extends CameraBase {
     private CameraDevice mCameraDevice;
     private CameraCaptureSession mPreviewSession;
     private boolean isRecording = false;
+    private boolean isPaused = false; // PATCH: pause/resume
     private boolean isStarted = false;
     private boolean isFlashEnabled = false;
     private static final int SENSOR_ORIENTATION_DEFAULT_DEGREES = 90;
@@ -1165,6 +1166,47 @@ class Camera2 extends CameraBase {
 
     }
 
+    @Override
+    String pauseRecording() {
+        synchronized (lock) {
+            if (!isRecording || mMediaRecorder == null) return "NOT_RECORDING";
+            if (isPaused) return "ALREADY_PAUSED";
+            try {
+                // The capture session keeps running (preview stays live); the recorder drops
+                // video frames and audio while paused and writes no gap into the file.
+                mMediaRecorder.pause();
+            } catch (RuntimeException e) {
+                Log.e(TAG, "pause failed " + e);
+                return "PAUSE_FAILED";
+            }
+            isPaused = true;
+            durationPaused = true;
+            return null;
+        }
+    }
+
+    @Override
+    String resumeRecording() {
+        synchronized (lock) {
+            if (!isRecording || mMediaRecorder == null) return "NOT_RECORDING";
+            if (!isPaused) return "NOT_PAUSED";
+            try {
+                mMediaRecorder.resume();
+            } catch (RuntimeException e) {
+                Log.e(TAG, "resume failed " + e);
+                return "RESUME_FAILED";
+            }
+            isPaused = false;
+            durationPaused = false;
+            return null;
+        }
+    }
+
+    @Override
+    boolean cameraPaused() {
+        return isRecording && isPaused;
+    }
+
     private void stopRecord() {
         synchronized (lock) {
             if (!isRecording) {
@@ -1191,6 +1233,7 @@ class Camera2 extends CameraBase {
 
             isStarted = false;
             isRecording = false;
+            isPaused = false;
             stopDurationTimer();
 
             if (mMediaRecorder != null) {

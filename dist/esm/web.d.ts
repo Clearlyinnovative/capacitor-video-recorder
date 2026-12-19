@@ -39,6 +39,11 @@ export declare class VideoRecorderWeb extends WebPlugin implements VideoRecorder
     stopRecording(): Promise<{
         videoUrl: string;
     }>;
+    pauseRecording(): Promise<void>;
+    resumeRecording(): Promise<void>;
+    getRecordingState(): Promise<{
+        state: 'idle' | 'recording' | 'paused';
+    }>;
     getDuration(): Promise<{
         value: number;
     }>;
