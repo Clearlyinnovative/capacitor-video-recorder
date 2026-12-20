@@ -1,6 +1,29 @@
 import Foundation
 import AVFoundation
+import AVKit
 import Capacitor
+import os
+
+private let cameraLog = Logger(subsystem: "VideoRecorder", category: "camera")
+
+/// iPhone Duo's inner and outer display cameras; empty below iOS 27.1.
+private var displayCameraTypes: [AVCaptureDevice.DeviceType] {
+    if #available(iOS 27.1, *) { return [.builtInInnerUltraWideCamera, .builtInOuterUltraWideCamera] }
+    return []
+}
+
+/// True on a foldable. Every foldable-only behaviour is gated on this, so other phones keep the old paths.
+private func isFoldable() -> Bool {
+    let types = displayCameraTypes
+    return !types.isEmpty && !AVCaptureDevice.DiscoverySession(
+        deviceTypes: types, mediaType: .video, position: .unspecified).devices.isEmpty
+}
+
+/// The camera for a position: the wide angle one as before, else a display camera (foldables).
+private func defaultCamera(_ position: AVCaptureDevice.Position) -> AVCaptureDevice? {
+    return AVCaptureDevice.DiscoverySession(
+        deviceTypes: [.builtInWideAngleCamera] + displayCameraTypes, mediaType: .video, position: position).devices.first
+}
 
 extension UIColor {
     convenience init(fromHex hex: String) {
@@ -56,6 +79,10 @@ public class FrameConfig {
 
 class CameraView: UIView {
     var videoPreviewLayer: AVCaptureVideoPreviewLayer?
+    var cornerRadius: CGFloat = 0
+    /// Set on foldables: the rotation coordinator owns the preview angle, not the interface orientation.
+    var usesRotationCoordinator = false
+    private var loggedSizes = ""
 
     func interfaceOrientationToVideoOrientation(_ orientation : UIInterfaceOrientation) -> AVCaptureVideoOrientation {
         switch (orientation) {
@@ -79,7 +106,14 @@ class CameraView: UIView {
                 layer.frame = self.bounds
             }
         }
-        if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+        self.layer.shadowPath = UIBezierPath(roundedRect: self.bounds, cornerRadius: cornerRadius).cgPath
+        let sizes = "preview \(NSCoder.string(for: bounds.size)) superview \(NSCoder.string(for: superview?.bounds.size ?? .zero))"
+        if sizes != loggedSizes {
+            loggedSizes = sizes
+            cameraLog.log("\(sizes, privacy: .public)")
+        }
+        if !usesRotationCoordinator,
+           let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
             self.videoPreviewLayer?.connection?.videoOrientation = interfaceOrientationToVideoOrientation(windowScene.interfaceOrientation)
         }
     }
@@ -222,6 +256,10 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
     var currentCamera: Int = 0
     var frontCamera: AVCaptureDevice?
     var backCamera: AVCaptureDevice?
+    // Foldables only. Typed Any because stored properties cannot be marked with a newer availability.
+    private var rotationCoordinator: Any?
+    private var rotationObservation: NSKeyValueObservation?
+    private var directionCoordinator: Any?
     var quality: Int = 0
     var videoBitrate: Int = 3000000
     var _isFlashEnabled: Bool = false
@@ -294,6 +332,7 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
         self.recState = .idle
         self.pendingPauseCall?.resolve()
         self.pendingPauseCall = nil
+        self.adoptFrontCamera() // a posture change during the take was held back until now
         if usingSegments {
             if ok { segments.append(url) }
             let all = segments
@@ -406,8 +445,7 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
         // 'back' or VideoRecorderCamera.BACK (1); anything else (also missing) = front
         let back = call.getString("camera") == "back" || call.getInt("camera") == 1
         let position: AVCaptureDevice.Position = back ? .back : .front
-        let device = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.builtInWideAngleCamera], mediaType: .video, position: position).devices.first
+        let device = defaultCamera(position)
         let qualities = VideoQualitySupport.qualities(
             has720: device?.supportsSessionPreset(.hd1280x720) ?? false,
             has1080: device?.supportsSessionPreset(.hd1920x1080) ?? false,
@@ -476,18 +514,8 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
                         self.capWebView?.isOpaque = false
                         self.capWebView?.backgroundColor = UIColor.clear
 
-                        let deviceDescoverySession = AVCaptureDevice.DiscoverySession.init(
-                            deviceTypes: [AVCaptureDevice.DeviceType.builtInWideAngleCamera],
-                            mediaType: AVMediaType.video,
-                            position: AVCaptureDevice.Position.unspecified)
-
-                        for device in deviceDescoverySession.devices {
-                            if device.position == AVCaptureDevice.Position.back {
-                                self.backCamera = device
-                            } else if device.position == AVCaptureDevice.Position.front {
-                                self.frontCamera = device
-                            }
-                        }
+                        self.backCamera = defaultCamera(.back)
+                        self.frontCamera = defaultCamera(.front)
 
                         if (self.backCamera == nil) {
                             self.currentCamera = 1
@@ -617,6 +645,9 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
                 self.pendingPauseCall = nil
                 self.cameraView?.removePreviewLayer()
                 self.captureVideoPreviewLayer = nil
+                self.rotationObservation = nil
+                self.rotationCoordinator = nil
+                self.directionCoordinator = nil
                 self.cameraView?.removeFromSuperview()
                 self.videoOutput = nil
                 self.cameraView = nil
@@ -666,6 +697,7 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
 
                 // Update camera view to apply correct mirroring for the new camera
                 DispatchQueue.main.async {
+                    self.followCameraRotation()
                     self.updateCameraView(self.currentFrameConfig)
                 }
 
@@ -797,13 +829,79 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
         self.capWebView!.superview!.insertSubview(self.cameraView, belowSubview: self.capWebView!)
 
         self.updateCameraView(self.currentFrameConfig)
+
+        // Both need the view in the window.
+        if isFoldable() {
+            self.cameraView.usesRotationCoordinator = true
+            self.followCameraRotation()
+            self.followFrontCameraDirection()
+        }
+    }
+
+    /// Foldables: keeps the preview level with a rotation coordinator for the camera in use. The inner
+    /// camera is mounted differently, so the interface orientation does not give its angle.
+    private func followCameraRotation() {
+        guard #available(iOS 17.0, *), let view = self.cameraView, view.usesRotationCoordinator,
+              let device = self.cameraInput?.device else { return }
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: view.videoPreviewLayer)
+        self.rotationCoordinator = coordinator
+        self.rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) { [weak view] c, _ in
+            let angle = c.videoRotationAngleForHorizonLevelPreview
+            cameraLog.log("camera \(device.deviceType.rawValue, privacy: .public) preview angle \(Double(angle))")
+            guard let connection = view?.videoPreviewLayer?.connection,
+                  connection.isVideoRotationAngleSupported(angle) else { return }
+            connection.videoRotationAngle = angle
+        }
+    }
+
+    /// Foldables: tracks which front camera faces the viewer (it changes with fold/unfold).
+    private func followFrontCameraDirection() {
+        guard #available(iOS 27.1, *), let view = self.cameraView else { return }
+        let types = displayCameraTypes + [.builtInWideAngleCamera]
+        self.directionCoordinator = AVCaptureDeviceDirectionCoordinator(view: view, deviceTypes: types) { [weak self] map in
+            let candidates = map.forwardFacingDeviceDescriptors.map {
+                CameraCandidate(id: $0.uniqueID, isFront: $0.position == .front,
+                                isDisplayCamera: displayCameraTypes.contains($0.deviceType))
+            }
+            guard let self = self, let id = CameraLayout.frontCameraID(forwardFacing: candidates),
+                  let device = AVCaptureDevice(uniqueID: id) else { return }
+            self.frontCamera = device
+            self.adoptFrontCamera()
+        }
+    }
+
+    /// Moves the session to the preferred front camera. Main thread; does nothing during a take.
+    private func adoptFrontCamera() {
+        guard let session = self.captureSession, let current = self.cameraInput, let front = self.frontCamera,
+              CameraLayout.shouldSwitch(
+                current: current.device.uniqueID, preferred: front.uniqueID, frontSelected: self.currentCamera == 0,
+                recording: self.recState != .idle || self.videoOutput?.isRecording == true),
+              let input = try? AVCaptureDeviceInput(device: front) else { return }
+        session.beginConfiguration()
+        session.removeInput(current)
+        session.sessionPreset = .high // the new camera may not take the current preset
+        if session.canAddInput(input) {
+            session.addInput(input)
+            self.cameraInput = input
+        } else {
+            session.addInput(current)
+        }
+        self.applySessionPreset()
+        session.commitConfiguration()
+        cameraLog.log("front camera now \(self.cameraInput?.device.deviceType.rawValue ?? "none", privacy: .public)")
+        self.followCameraRotation()
+        self.updateCameraView(self.currentFrameConfig)
     }
 
     func updateCameraView(_ config: FrameConfig) {
         // Set position and dimensions
-        let width = config.width as? String == "fill" ? UIScreen.main.bounds.width : config.width as! CGFloat
-        let height = config.height as? String == "fill" ? UIScreen.main.bounds.height : config.height as! CGFloat
-        self.cameraView.frame = CGRect(x: config.x, y: config.y, width: width, height: height)
+        // "fill" is the superview's size, so the autoresizing mask keeps it filled when the window changes
+        // (rotation, unfolding). The screen's size can differ from the window's.
+        self.cameraView.frame = CameraLayout.previewFrame(
+            x: config.x, y: config.y,
+            width: config.width as? String == "fill" ? nil : (config.width as! CGFloat),
+            height: config.height as? String == "fill" ? nil : (config.height as! CGFloat),
+            container: self.cameraView.superview?.bounds.size ?? UIScreen.main.bounds.size)
 
         // Set stackPosition
         if config.stackPosition == "front" {
@@ -815,6 +913,7 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
 
         // Set decorations
         self.cameraView.videoPreviewLayer?.cornerRadius = config.borderRadius
+        self.cameraView.cornerRadius = config.borderRadius
         self.cameraView.layer.shadowOffset = CGSize.zero
         self.cameraView.layer.shadowColor = config.dropShadow.color
         self.cameraView.layer.shadowOpacity = config.dropShadow.opacity
@@ -860,6 +959,13 @@ public class VideoRecorder: CAPPlugin, AVCaptureFileOutputRecordingDelegate, CAP
                     if let connection = self.videoOutput?.connection(with: .video) {
                         connection.automaticallyAdjustsVideoMirroring = false
                         connection.isVideoMirrored = false
+                    }
+                    // Foldables: level the file with the coordinator's capture angle instead (fixed for the take).
+                    if #available(iOS 17.0, *), let coordinator = self.rotationCoordinator as? AVCaptureDevice.RotationCoordinator,
+                       let connection = self.videoOutput?.connection(with: .video) {
+                        let angle = coordinator.videoRotationAngleForHorizonLevelCapture
+                        cameraLog.log("record camera \(self.cameraInput?.device.deviceType.rawValue ?? "none", privacy: .public) angle \(Double(angle))")
+                        if connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }
                     }
                     // turn on flash if flash is enabled and camera is back camera
                     if (self.currentCamera == 1 && self._isFlashEnabled) {
